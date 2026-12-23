@@ -1,3 +1,5 @@
+// Modifications Copyright (c) 2026 RikkaX | https://github.com/Rikka06/MiAppXSpace-99
+// PolyForm Noncommercial License 1.0.0 (noncommercial only; upstream isxlan0/MiAppRepeatedlyPass is MIT)
 #include <android/log.h>
 #include <atomic>
 #include <cstdint>
