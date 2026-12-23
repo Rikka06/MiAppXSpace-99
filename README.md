@@ -82,6 +82,21 @@
 4. 重启设备后，在「应用设置 -> 应用双开」中创建与管理分身。
 5. 如需在主用户开启代理应用时让分身正常联网（特别是 Android 17 上代理应用同时下发 loopback `HttpProxy` 导致的超时问题），请单独安装 [VpnCloneHook](https://github.com/Rikka06/VpnCloneHook)。
 
+### 有无元模块的区别
+
+元模块（如 NoMount / Hybrid Mount，或 Magisk 内置挂载）仅负责将模块生成的 3 个转发库（`libhyper_os_security_public.so`、`libhyper_os_bundle_public.so`、`libhyper_os_bundle_private.dylib.so`）映射进 `/system_ext/lib64/`；LSPosed 的 Java Hook 不依赖元模块。
+
+| 功能 / 表现 | 安装元模块（推荐） | 未安装元模块 |
+| :--- | :--- | :--- |
+| 分身创建、启动、独立数据存储 | 正常 | 正常（由 Java Hook 完成） |
+| 系统自带分身（`999`） | 正常 | 正常（原厂库本来支持 `999`） |
+| `900..998` 图标角标（`bundle_badge.cpp`、`bundle_private_badge.cpp`、`dart_badge.cpp`） | 正常映射到 `999` 分身角标样式 | 异常（原厂 Rust/Dart 层只认 `999`，可能出现系统工作资料蓝色公文包等错位角标） |
+| `900..998` 数字后缀（`3..101`） | Java 层与原生层同时生效 | 走 `DisplayHooks.java` 的 Java 接口（桌面入口、最近任务、设置、手机管家等）仍正常；绕过 Java 接口、直接走桌面 Rust/Dart 原生 `get_text` / `SseEncode`（`runtime_titles.cpp`）的路径会缺后缀或显示原名 |
+| 原生 XSpace 识别（`Security_is_xspace_user_id`） | 识别 `900..999` | 只认 `999`（除桌面外还有哪些 HyperOS 原生组件直接调用 `libhyper_os_security_public.so` 未逐一确认） |
+| 健康状态文件 `miapp-native.status` | 正常生成 | 不生成（本二改版的 `ModuleHealth.java` 会直接报异常） |
+
+> 说明：未使用元模块不会损坏分身数据或导致分身打不开，主要影响原生层 XSpace 识别、桌面图标角标与原生路径的标题后缀。
+
 ### 注意事项
 - Release 中提供的 `MiAppXSpace-1.0.8.zip` 使用本地测试证书签名，若设备此前已安装上游官方签名版本，可能因签名不一致无法覆盖安装；切勿在不备份数据的前提下强行卸载清数据。
 - 模块在安装时与每次 OTA 后开机挂载前都会重新校验并生成转发库；若原生系统库校验失败或超时，当次启动会跳过挂载，并在下次开机重试。
