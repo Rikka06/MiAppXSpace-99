@@ -69,7 +69,7 @@ final class NativePages {
         Reflect.call(category,"setOrder",10);JavaBindings.call("pref.add",screen,category);
         HookReflect.setAdditionalInstanceField(fragment,"miapp.page",category);
         if(selected<0){
-            Object note=pref(c,"miuix.preference.PreferenceCategory","miapp.limit","最多创建 3 个分身(系统提供1个+模块额外提供2个)");Reflect.call(note,"setOrder",11);JavaBindings.call("pref.add",screen,note);
+            Object note=pref(c,"miuix.preference.PreferenceCategory","miapp.limit","最多创建 "+CloneSlots.MAX_CLONES+" 个分身(系统分身1个+应用分身"+CloneSlots.MAX_MODULE_CLONES+"个)");Reflect.call(note,"setOrder",11);JavaBindings.call("pref.add",screen,note);
             Object defaults=pref(c,"miuix.preference.DropDownPreference","miapp.default","默认打开应用");
             JavaBindings.call("pref.add",personal,defaults);HookReflect.setAdditionalInstanceField(fragment,"miapp.default",defaults);
             // Preserve WeChat/QQ's native payment/login/share rows; unknown apps use a general default row.
@@ -109,7 +109,13 @@ final class NativePages {
         Context c=(Context)Reflect.call(fragment,"getContext");Activity activity=(Activity)Reflect.call(fragment,"getActivity");
         if(activity==null||!SecurityUi.valid(c))return;
         String pkg=activity.getIntent().getStringExtra("package_name");int selected=activity.getIntent().getIntExtra(USER,-1);
-        int[] ids=ProfileRpc.call("instances",pkg,-1).getIntArray("ids");
+        boolean stockInstalled=ProfileRpc.call("stock-instance",pkg,-1).getBoolean("installed");
+        int[] moduleIds=ProfileRpc.call("module-instances",pkg,-1).getIntArray("ids");
+        if(moduleIds==null)moduleIds=new int[0];
+        int[] ids=new int[1+(stockInstalled?1:0)+moduleIds.length];
+        int cursor=0;ids[cursor++]=0;
+        if(stockInstalled)ids[cursor++]=CloneSlots.STOCK;
+        System.arraycopy(moduleIds,0,ids,cursor,moduleIds.length);
         CharSequence label=c.getPackageManager().getApplicationLabel(c.getPackageManager().getApplicationInfo(pkg,0));
         Object category=HookReflect.getAdditionalInstanceField(fragment,"miapp.page");JavaBindings.call("pref.clear",category);
         if(selected>=0){
@@ -123,29 +129,29 @@ final class NativePages {
                 },activity::finish);return true;});return true;
             });return;
         }
-        int next=-1;try{next=CloneSlots.next(ids);}catch(IllegalStateException ignored){}
         for(int id:CloneSlots.USERS){
-            boolean exists=CloneSlots.contains(ids,id);
+            boolean exists=CloneSlots.contains(moduleIds,id);
             Object row=pref(c,"miuix.preference.TextPreference","miapp.user."+id,CloneSlots.label(label,id));
             android.graphics.drawable.Drawable icon=c.getPackageManager().getApplicationIcon(pkg);
             int size=c.getResources().getDimensionPixelSize(JavaBindings.resource("dimen/xspace_resolve_app_icon_size"));
             android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(size,size,android.graphics.Bitmap.Config.ARGB_8888);
             icon.setBounds(0,0,size,size);icon.draw(new android.graphics.Canvas(bitmap));
             Reflect.call(row,"setIcon",new android.graphics.drawable.BitmapDrawable(c.getResources(),bitmap));
-            JavaBindings.call("text.value",row,exists?"已创建":"点击创建");Reflect.call(row,"setEnabled",exists||id==next);
+            JavaBindings.call("text.value",row,exists?"已创建":"点击创建");Reflect.call(row,"setEnabled",true);
             JavaBindings.call("pref.add",category,row);
             listener(row,"setOnPreferenceClickListener",value->{
                 if(exists)open(c,pkg,id);
-                else SecurityUi.async(c,"正在创建 "+CloneSlots.label(label,id)+"…",()->{
-                    Bundle result=ProfileRpc.call("add",pkg,-1);
-                    if(result.getBoolean("stock"))StockClone.change(c,pkg,true);
-                    else SecurityUi.prepareClone(result.getInt("user"));
+                else SecurityUi.async(c,"正在创建 "+CloneSlots.label(label,id)+"（空间 "+id+"）…",()->{
+                    Bundle result=ProfileRpc.call("add",pkg,id);
+                    int created=result.getInt("user",-1);
+                    if(created!=id)throw new IllegalStateException("创建槽位不一致：期望 "+id+"，实际 "+created);
+                    SecurityUi.prepareClone(created);
                 },()->{try{refresh(fragment);}catch(Exception e){SecurityUi.message(c,e);}});
                 return true;
             });
         }
         // Existing legacy data remains reachable for explicit cleanup, with its real fixed identity.
-        for(int id:ids)if(id!=0&&!CloneSlots.allowed(id)){
+        for(int id:moduleIds)if(!CloneSlots.allowed(id)){
             Object row=pref(c,"miuix.preference.TextPreference","miapp.legacy."+id,CloneSlots.label(label,id));
             Reflect.call(row,"setSummary","旧版本分身，可进入清理");JavaBindings.call("pref.add",category,row);listener(row,"setOnPreferenceClickListener",value->{open(c,pkg,id);return true;});
         }
@@ -157,6 +163,6 @@ final class NativePages {
             String resolverKey=(String)HookReflect.callStaticMethod(settings,"getSettingAppType",key);
             if(!resolverKey.isEmpty())dropdown(fragment,row,resolverKey,ids,label);
         }
-        Object checkbox=Reflect.call(fragment,"findPreference","checkbox");Reflect.call(checkbox,"setChecked",CloneSlots.contains(ids,999));
+        Object checkbox=Reflect.call(fragment,"findPreference","checkbox");Reflect.call(checkbox,"setChecked",stockInstalled);
     }
 }

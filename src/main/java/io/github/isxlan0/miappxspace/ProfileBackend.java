@@ -31,10 +31,19 @@ final class ProfileBackend {
         for(int id=CloneRegistry.MAX;id>=CloneRegistry.MIN;id--)if(CloneRegistry.extra(id,p))try{verify(id,p);list.add(id);}catch(Exception ignored){}
         int[] result=new int[list.size()];for(int i=0;i<result.length;i++)result[i]=list.get(i);return result;
     }
+    static boolean stockInstalled(String pkg)throws Exception{
+        return user(CloneSlots.STOCK)!=null&&installed(pkg,CloneSlots.STOCK);
+    }
+    static int[] moduleInstances(String pkg,Properties p)throws Exception{
+        ArrayList<Integer> list=new ArrayList<>();
+        for(int id:spaces(p))if(installed(pkg,id))list.add(id);
+        int[] result=new int[list.size()];for(int i=0;i<result.length;i++)result[i]=list.get(i);return result;
+    }
     static int[] instances(String pkg,Properties p)throws Exception{
         ArrayList<Integer> list=new ArrayList<>();
-        for(int id:new int[]{0,999})if(user(id)!=null&&installed(pkg,id))list.add(id);
-        for(int id:spaces(p))if(installed(pkg,id))list.add(id);
+        if(user(0)!=null&&installed(pkg,0))list.add(0);
+        if(stockInstalled(pkg))list.add(CloneSlots.STOCK);
+        for(int id:moduleInstances(pkg,p))list.add(id);
         int[] result=new int[list.size()];for(int i=0;i<result.length;i++)result[i]=list.get(i);return result;
     }
     static void boot(int id)throws Exception{
@@ -96,7 +105,7 @@ final class ProfileBackend {
                             result.putIntArray("ids",spaces(CloneRegistry.read()));
                             result.putString("version",BuildConfig.VERSION_NAME);
                         }
-                        else if("instances".equals(op))execute(op,pkg,id,CloneRegistry.read(),result);
+                        else if("instances".equals(op)||"stock-instance".equals(op)||"module-instances".equals(op))execute(op,pkg,id,CloneRegistry.read(),result);
                         else try(FileOutputStream out=new FileOutputStream(new File(Registry.DIR,"profile-control.lock"),true);FileLock lock=out.getChannel().lock()){
                             execute(op,pkg,id,CloneRegistry.read(),result);
                         }
@@ -114,15 +123,20 @@ final class ProfileBackend {
         if("reset".equals(op)){ProfileReset.remove(p);out.putBoolean("complete",true);return;}
         if(pkg==null||!Registry.PACKAGE.matcher(pkg).matches())throw new IllegalArgumentException("Invalid package");
         if("instances".equals(op)){out.putIntArray("ids",instances(pkg,p));return;}
+        if("stock-instance".equals(op)){out.putBoolean("installed",stockInstalled(pkg));return;}
+        if("module-instances".equals(op)){out.putIntArray("ids",moduleInstances(pkg,p));return;}
         if("add".equals(op)){
             if(!installed(pkg,0))throw new IllegalStateException("Original application missing");
             ApplicationInfo original=(ApplicationInfo)Reflect.call(pm,"getApplicationInfo",pkg,0L,0);
             if((original.flags&ApplicationInfo.FLAG_SYSTEM)!=0)throw new SecurityException("System applications cannot be cloned here");
-            id=CloneSlots.next(instances(pkg,p));
-            if(id==CloneSlots.STOCK){out.putBoolean("stock",true);out.putInt("user",id);return;}
+            if(id==CloneSlots.STOCK||!CloneSlots.allowed(id))throw new IllegalArgumentException("应用分身只能创建模块槽位 998.."+CloneSlots.MIN_ACTIVE+"（系统分身 999 请使用顶部开关）。");
+            CloneSlots.requireCreate(moduleInstances(pkg,p),id);
             android.util.SparseBooleanArray removing=(android.util.SparseBooleanArray)HookReflect.getObjectField(ums,"mRemovingUserIds");
             if(removing.get(id))throw new IllegalStateException("这个分身空间刚被删除，需要重启后才能重新创建。");
-            if(user(id)!=null)verify(id,p);
+            if(user(id)!=null){
+                verify(id,p);
+                if(installed(pkg,id))throw new IllegalStateException("应用"+(1001-id)+"（空间 "+id+"）已存在，未自动顺延。");
+            }
             if(user(id)==null){
                 String token=UUID.randomUUID().toString();p.setProperty("space."+id,"pending:"+token);p.setProperty("pending."+id,token);CloneRegistry.write(p);
                 try{
@@ -134,13 +148,12 @@ final class ProfileBackend {
             verify(id,p);boot(id);
             if(!Integer.valueOf(1).equals(Reflect.call(pm,"installExistingPackageAsUser",pkg,id,4210688,4,null))||!installed(pkg,id))throw new IllegalStateException("Native package install failed");
             p.setProperty("app."+id+"."+pkg,field(user(id),"serialNumber").toString());CloneRegistry.write(p);
-            out.putInt("user",id);out.putIntArray("ids",instances(pkg,p));return;
+            out.putInt("user",id);out.putIntArray("ids",moduleInstances(pkg,p));return;
         }
         if(id==999){
             verify(id,p);
             if("start".equals(op)){if(!installed(pkg,id))throw new IllegalStateException("Instance missing");boot(id);out.putInt("user",id);return;}
             if("remove".equals(op)){
-                for(int other:instances(pkg,p))if(other!=0&&other!=999)throw new IllegalStateException("请先删除其余分身，再删除系统分身。");
                 out.putBoolean("stock",true);out.putInt("user",999);return;
             }
         }

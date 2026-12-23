@@ -19,18 +19,6 @@ final class SecurityUi {
             }
         });
         AccountResetUi.install(loader);
-        Hooks.hookMethod(JavaBindings.method("stock.change"),new HookCallback(){
-            @Override protected void beforeHookedMethod(Param m)throws Throwable{
-                if(m.args.length!=3||!(m.args[1] instanceof String)||!(m.args[2] instanceof Boolean))return;
-                String pkg=(String)m.args[1];boolean enable=(Boolean)m.args[2];
-                int[] ids=ProfileRpc.call("instances",pkg,-1).getIntArray("ids");
-                if(enable&&!CloneSlots.contains(ids,999)){
-                    try{CloneSlots.requireCreate(ids,999);}catch(Exception e){m.setThrowable(e);}
-                }else if(!enable){
-                    for(int id:ids)if(id!=0&&id!=999){m.setThrowable(new IllegalStateException("请先删除其余分身，再删除系统分身。"));break;}
-                }
-            }
-        });
         Hooks.hookMethod(JavaBindings.method("ui.bind"),new HookCallback(){
             @Override protected void afterHookedMethod(Param m)throws Throwable{
                 if(m.args.length!=2||!(m.args[1] instanceof Integer))return;

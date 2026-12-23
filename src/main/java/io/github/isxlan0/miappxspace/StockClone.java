@@ -26,8 +26,7 @@ final class StockClone {
                 out.readException();
             }finally{in.recycle();out.recycle();}
             for(int i=0;i<250;i++){
-                int[] ids=ProfileRpc.call("instances",pkg,-1).getIntArray("ids");
-                if(CloneSlots.contains(ids,999)==enable)return;
+                if(ProfileRpc.call("stock-instance",pkg,-1).getBoolean("installed")==enable)return;
                 SystemClock.sleep(100);
             }
             throw new IllegalStateException("系统双开操作尚未完成，请稍后重新打开管理页查看。");

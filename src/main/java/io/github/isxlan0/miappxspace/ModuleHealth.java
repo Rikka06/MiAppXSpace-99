@@ -8,7 +8,50 @@ import java.util.*;
 /** Manager description: normal unless a current report contains an actual error. */
 final class ModuleHealth {
     static final String NORMAL="✓ 正常运行中";
-    static final String DESCRIPTION="额外增加系统分身数量,使系统最多支持3个分身(系统自带一个+模块提供两个位置) Github:isxlan0/MiAppRepeatedlyPass";
+    static final String DESCRIPTION="额外增加系统分身数量,使系统最多支持100个分身(系统自带一个+模块提供99个位置) Github:isxlan0/MiAppRepeatedlyPass";
+    private static final String[] SYSTEM_LIBS={
+        "libhyper_os_security_public.so",
+        "libhyper_os_bundle_public.so",
+        "libhyper_os_bundle_private.dylib.so"
+    };
+    static String sha256(File file)throws Exception {
+        java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(file)){
+            byte[] buf=new byte[65536];int n;
+            while((n=in.read(buf))!=-1)digest.update(buf,0,n);
+        }
+        StringBuilder out=new StringBuilder(64);
+        for(byte b:digest.digest())out.append(String.format(Locale.ROOT,"%02x",b&255));
+        return out.toString();
+    }
+    static String nativeOverlayIssue(File module,File systemLibDir) {
+        // Hash the actual opened files so NoMount/VFS redirection is verified accurately without /proc/mounts.
+        File inputsFile=new File(module,"system-inputs.sha256");
+        if(!inputsFile.isFile())return "系统库校验缺失：未找到 system-inputs.sha256";
+        List<String> lines;
+        try { lines=Files.readAllLines(inputsFile.toPath(),StandardCharsets.UTF_8); }
+        catch(IOException error){ return "系统库校验读取失败："+error.getMessage(); }
+        if(lines.size()<SYSTEM_LIBS.length)return "系统库校验格式异常：system-inputs.sha256 行数不足";
+        for(int i=0;i<SYSTEM_LIBS.length;i++) {
+            String name=SYSTEM_LIBS[i],original=lines.get(i).trim();
+            File active=new File(systemLibDir,name),staged=new File(module,"system/system_ext/lib64/"+name);
+            if(!active.isFile())return "系统库缺失："+name;
+            try {
+                String actual=sha256(active);
+                if(actual.equals(original))return "系统库未生效："+name+" 仍为原厂库（缺少元模块或规则未生效）";
+                if(staged.isFile()&&!actual.equals(sha256(staged)))return "系统库未同步："+name+" 与模块文件不一致，请重启生效";
+            }catch(Exception error){ return "系统库读取失败："+name+" "+error.getMessage(); }
+        }
+        return "";
+    }
+    static String desktopStatusIssue(File statusFile,Properties desktop) {
+        if(!statusFile.isFile())return "桌面原生状态缺失：miapp-native.status 未生成（元模块未生效或桌面未重启）";
+        if(desktop.isEmpty())return "桌面原生状态未更新：当前启动/版本未生成 miapp-native.status";
+        String state=desktop.getProperty("state","");
+        if(!"ready".equals(state)&&!"starting".equals(state)&&!"error".equals(state))
+            return "桌面原生状态异常："+state;
+        return launcherIssue(desktop);
+    }
     static String evaluate(Properties hook,String nativeState,String nativeDetail,String launcher) {
         if("error".equals(nativeState))return "系统库异常："+nativeDetail;
         if("error".equals(hook.getProperty("state")))return "适配/Hook 异常："+hook.getProperty("detail","原因见 LSPosed 日志");
@@ -59,8 +102,14 @@ final class ModuleHealth {
         if(new File(module,"skip_mount").exists()){
             nativeState="error";nativeDetail="系统库挂载已跳过；查看 system-prepare.log";
         }
-        Properties desktop=currentReport(new File("/data/user/0/com.miui.home/files/miapp-native.status"),boot,build);
-        String message=evaluate(hook,nativeState,nativeDetail,launcherIssue(desktop));
+        File desktopFile=new File("/data/user/0/com.miui.home/files/miapp-native.status");
+        Properties desktop=currentReport(desktopFile,boot,build);
+        String launcher=desktopStatusIssue(desktopFile,desktop);
+        if(nativeState.isEmpty()||"ready".equals(nativeState)) {
+            String overlay=nativeOverlayIssue(module,new File("/system_ext/lib64"));
+            if(!overlay.isEmpty()){nativeState="error";nativeDetail=overlay;}
+        }
+        String message=evaluate(hook,nativeState,nativeDetail,launcher);
         if(new File(module,"disable").exists()||new File(module,"remove").exists())message="已禁用/待卸载：重启后生效";
         writeDescription(module,"["+HealthFiles.clean(message,230)+"] "+DESCRIPTION);
         System.out.println(message);

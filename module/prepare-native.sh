@@ -5,6 +5,8 @@ MODPATH=$1
 WORK="$MODPATH/.native-prepare"
 stage="initialize system scan workspace"
 mounted_ext=0
+NM=/data/adb/metamodule/bin/nm
+nm_unloaded=0
 finish() {
   result=$?
   trap - EXIT
@@ -12,12 +14,20 @@ finish() {
   if [ "$mounted_ext" = 1 ]; then
     /system/bin/umount "$WORK/system_ext" || result=1
   fi
+  if [ "$nm_unloaded" = 1 ]; then
+    "$NM" module load /data/adb/modules/miapp_xspace >/dev/null 2>&1 || result=1
+  fi
   exit "$result"
 }
 trap finish EXIT
 scan_stage() { stage=$1; echo "- [prepare] $stage"; }
 scan_stage "$stage"
 [ "$(/system/bin/getprop ro.build.version.sdk)" = 37 ] || { echo "Unsupported Android API"; exit 1; }
+# NoMount redirects backing inodes across fresh mounts of dm-11, so unload active rules before reading ROM originals.
+if [ -x "$NM" ] && "$NM" version >/dev/null 2>&1 && "$NM" rule list 2>/dev/null | grep -q '^/system_ext/lib64/libhyper_os_'; then
+  "$NM" module unload /data/adb/modules/miapp_xspace >/dev/null 2>&1 || { echo "Cannot unload active NoMount rules"; exit 1; }
+  nm_unloaded=1
+fi
 mkdir -p "$WORK/system_ext"
 scan_stage "mount original system_ext read-only"
 /system/bin/mount -o rprivate none /

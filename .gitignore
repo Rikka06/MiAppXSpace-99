@@ -1,6 +1,7 @@
 # Local notes, screenshots, verification records and signing keys
 /local-notes/
 /.local/
+/vpn_module/
 
 # Local documentation, development tools and tests
 /docs/

@@ -47,24 +47,25 @@ static std::string owner_label(const std::string& package){
 static bool valid_string(const uint64_t* s,size_t bound){
     return s[0]!=UINT64_MAX&&s[0]<=bound&&s[2]&&s[2]<=s[0]&&s[1]>=4096;
 }
-static void replace_owned(uint8_t* slot,const uint64_t* base,char suffix){
+static void replace_owned(uint8_t* slot,const uint64_t* base,const std::string& suffix){
     uint64_t old[3];std::memcpy(old,slot,24);
     if(old[0]!=UINT64_MAX&&(old[0]>65536||old[2]>old[0]||(old[0]&&old[1]<4096)))return;
-    size_t n=base[2]+1;auto data=static_cast<char*>(std::malloc(n));if(!data)return;
-    std::memcpy(data,reinterpret_cast<void*>(base[1]),base[2]);data[n-1]=suffix;
+    size_t n=base[2]+suffix.size();auto data=static_cast<char*>(std::malloc(n));if(!data)return;
+    std::memcpy(data,reinterpret_cast<void*>(base[1]),base[2]);
+    std::memcpy(data+base[2],suffix.data(),suffix.size());
     if(old[0]!=UINT64_MAX&&old[0])std::free(reinterpret_cast<void*>(old[1]));
     const uint64_t out[]={n,reinterpret_cast<uint64_t>(data),n};std::memcpy(slot,out,24);
 }
 static void numbered_item(void* item,void* serializer){
     auto bytes=static_cast<uint8_t*>(item);uint32_t tag;int32_t user;
     std::memcpy(&tag,bytes+0x200,4);std::memcpy(&user,bytes+0x204,4);
-    if(tag==1&&user>=997&&user<=999&&Security_is_xspace_user_id(user)){
+    if(tag==1&&user>=900&&user<=999&&Security_is_xspace_user_id(user)){
         uint64_t pkg[3];std::memcpy(pkg,bytes+0x60,24);
         if(valid_string(pkg,4096)){
             auto name=owner_label(std::string(reinterpret_cast<const char*>(pkg[1]),pkg[2]));
             if(!name.empty()){
                 const uint64_t owner[]={name.size(),reinterpret_cast<uint64_t>(name.data()),name.size()};
-                char suffix=static_cast<char>('0'+1001-user);
+                std::string suffix=std::to_string(1001-user);
                 replace_owned(bytes+0x30,owner,suffix);replace_owned(bytes+0x48,owner,suffix);
             }
         }
@@ -79,14 +80,15 @@ static void numbered_activity(uint64_t* out,const char* package,size_t length,in
     if(!info)return;
     void* handle=getUser(info);if(!handle)return;
     int32_t user=getId(handle);
-    if(user<997||user>999||!Security_is_xspace_user_id(user))return;
+    if(user<900||user>999||!Security_is_xspace_user_id(user))return;
     // Original get_text returns an owned Option<String> [capacity,pointer,length]
     // in the current locale. The bridge consumes and frees it after serialization.
     // This path appends to the current resource label without consulting the map.
     if(out[0]==UINT64_MAX||out[0]>65536||!out[2]||out[2]>out[0]||out[1]<4096)return;
-    size_t size=out[2]+1;auto title=static_cast<char*>(std::malloc(size));if(!title)return;
+    std::string suffix=std::to_string(1001-user);
+    size_t size=out[2]+suffix.size();auto title=static_cast<char*>(std::malloc(size));if(!title)return;
     std::memcpy(title,reinterpret_cast<void*>(out[1]),out[2]);
-    title[size-1]=static_cast<char>('0'+1001-user);
+    std::memcpy(title+out[2],suffix.data(),suffix.size());
     if(out[0])std::free(reinterpret_cast<void*>(out[1]));
     out[0]=size;out[1]=reinterpret_cast<uint64_t>(title);out[2]=size;
     static unsigned logs=0;
@@ -152,5 +154,5 @@ bool miapp_install_runtime_titles(uintptr_t base){
     __builtin___clear_cache(reinterpret_cast<char*>(call),reinterpret_cast<char*>(call)+4);
     mprotect(reinterpret_cast<void*>(page),size,PROT_READ|PROT_EXEC);
     mprotect(reinterpret_cast<void*>(itemPage),size,PROT_READ|PROT_EXEC);
-    __android_log_print(ANDROID_LOG_INFO,"MiAppRuntimeTitles","Native activity labels active: 999=2, 998=3, 997=4");return true;
+    __android_log_print(ANDROID_LOG_INFO,"MiAppRuntimeTitles","Native activity labels active: 999=2..900=101");return true;
 }

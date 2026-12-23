@@ -129,8 +129,14 @@ int miapp_scan_runtime(MiappLayout& output,uintptr_t& dartBase,uintptr_t& native
         auto maps=mappings();Loaded dart{},native{};
         for(const auto& m:maps){
             if(m.end-m.start<sizeof(Elf64_Ehdr)||m.path.empty()||m.path[0]!='/'||
-               (m.path.find(".apk")==std::string::npos&&m.path.find("libapp")==std::string::npos))continue;
-            if(std::memcmp(reinterpret_cast<const void*>(m.start),ELFMAG,4))continue;
+               (m.path.find(".apk")==std::string::npos&&
+                m.path.find("/libapp.so")==std::string::npos&&
+                m.path.find("/libapp_launcher.so")==std::string::npos))continue;
+            // Read ELF magic from the backing file so concurrent munmap/mprotect on a scanned VMA cannot SIGSEGV.
+            int probe=open(m.path.c_str(),O_RDONLY|O_CLOEXEC);
+            if(probe<0)continue;
+            char magic[4]={};ssize_t got=pread(probe,magic,4,m.offset);close(probe);
+            if(got!=4||std::memcmp(magic,ELFMAG,4))continue;
             Input input(m);std::string name;auto elf=input.target(name);if(!elf)continue;
             Loaded& target=name=="libapp.so"?dart:native;miapp::require(!target.elf,"Multiple mapped launcher libraries");target.elf=std::move(elf);target.map=m;
         }
