@@ -7,8 +7,10 @@
 #include <cstring>
 #include <initializer_list>
 #include <cerrno>
+#include <mutex>
 #include <pthread.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <string>
@@ -29,24 +31,36 @@ bool miapp_install_runtime_titles(uintptr_t);
 #define MIAPP_BUILD_ID "unknown"
 #endif
 #ifndef MIAPP_NATIVE_STATUS_PATH
-#define MIAPP_NATIVE_STATUS_PATH "/data/user/0/com.miui.home/files/miapp-native.status"
+#define MIAPP_NATIVE_STATUS_PATH "/data/user_de/0/com.miui.home/files/miapp-native.status"
 #endif
-static void native_status(const char* state,const char* detail){
+#ifndef MIAPP_STATUS_RETRY_MS
+#define MIAPP_STATUS_RETRY_MS 1000
+#endif
+static bool native_status(const char* state,const char* detail){
     char boot[64]={},stat[4096]={};
-    FILE* file=std::fopen("/proc/sys/kernel/random/boot_id","r");if(!file)return;
+    FILE* file=std::fopen("/proc/sys/kernel/random/boot_id","r");if(!file)return false;
     std::fgets(boot,sizeof(boot),file);std::fclose(file);boot[strcspn(boot,"\r\n")]=0;
-    file=std::fopen("/proc/self/stat","r");if(!file)return;
+    file=std::fopen("/proc/self/stat","r");if(!file)return false;
     std::fgets(stat,sizeof(stat),file);std::fclose(file);
-    const char* end=std::strrchr(stat,')');if(!end)return;
+    const char* end=std::strrchr(stat,')');if(!end)return false;
     std::istringstream fields(end+2);std::string start;
-    for(int i=0;i<=19;i++)if(!(fields>>start))return;
+    for(int i=0;i<=19;i++)if(!(fields>>start))return false;
     const char* path=MIAPP_NATIVE_STATUS_PATH;
     std::string temporary=std::string(path)+"."+std::to_string(getpid())+".tmp";
     int fd=open(temporary.c_str(),O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600);
-    if(fd<0){__android_log_print(ANDROID_LOG_WARN,"MiAppDartBadge","Cannot write native health: %d",errno);return;}
-    FILE* out=fdopen(fd,"w");if(!out){close(fd);return;}
-    std::fprintf(out,"boot=%s\npid=%d\nstart=%s\nbuild=%s\nstate=%s\ndetail=%s\n",boot,getpid(),start.c_str(),MIAPP_BUILD_ID,state,detail);
-    if(std::fclose(out)==0)rename(temporary.c_str(),path);
+    if(fd<0&&errno==ENOENT){
+        std::string dir(path);auto slash=dir.find_last_of('/');
+        if(slash!=std::string::npos&&slash>0)mkdir(dir.substr(0,slash).c_str(),0700);
+        fd=open(temporary.c_str(),O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW|O_CLOEXEC,0600);
+    }
+    if(fd<0){__android_log_print(ANDROID_LOG_WARN,"MiAppDartBadge","Cannot write native health: %d",errno);return false;}
+    FILE* out=fdopen(fd,"w");if(!out){close(fd);unlink(temporary.c_str());return false;}
+    bool ok=std::fprintf(out,"boot=%s\npid=%d\nstart=%s\nbuild=%s\nstate=%s\ndetail=%s\n",boot,getpid(),start.c_str(),MIAPP_BUILD_ID,state,detail)>0;
+    ok=std::fclose(out)==0&&ok;
+    if(ok&&rename(temporary.c_str(),path)==0)return true;
+    int err=errno;unlink(temporary.c_str());
+    __android_log_print(ANDROID_LOG_WARN,"MiAppDartBadge","Cannot publish native health: %d",err);
+    return false;
 }
 
 extern "C" __attribute__((visibility("hidden"))) int miapp_dart_validate(int64_t id){
@@ -168,20 +182,55 @@ static bool prefer_clone_labels(uintptr_t base){
 }
 
 static MiappStartup startup;
+static std::atomic<pid_t> starting_status_pid{0};
+static std::atomic<pid_t> published_status_pid{0};
+static std::mutex status_mutex;
+static pid_t pending_status_pid=0;
+static std::string pending_status_state,pending_status_detail;
+static int64_t last_status_attempt=0;
+static int64_t monotonic_ms(){
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+static void publish_terminal_status(pid_t pid,const char* state,const char* detail){
+    if(native_status(state,detail)){
+        published_status_pid.store(pid,std::memory_order_release);
+        return;
+    }
+    std::lock_guard<std::mutex> lock(status_mutex);
+    pending_status_pid=pid;pending_status_state=state;pending_status_detail=detail?detail:"";
+    last_status_attempt=monotonic_ms();
+}
+static void retry_terminal_status(pid_t pid){
+    if(published_status_pid.load(std::memory_order_acquire)==pid)return;
+    std::string state,detail;
+    {
+        std::lock_guard<std::mutex> lock(status_mutex);
+        if(pending_status_pid!=pid||pending_status_state.empty())return;
+        auto now=monotonic_ms();
+        if(MIAPP_STATUS_RETRY_MS>0&&last_status_attempt&&now-last_status_attempt<MIAPP_STATUS_RETRY_MS)return;
+        last_status_attempt=now;state=pending_status_state;detail=pending_status_detail;
+    }
+    if(native_status(state.c_str(),detail.c_str()))
+        published_status_pid.store(pid,std::memory_order_release);
+}
 static MiappInstallState try_install(){
-    return startup.run(getpid(),[]{
-        native_status("starting","Recognizing launcher libraries before native API return");
+    pid_t pid=getpid();
+    return startup.run(pid,[pid]{
+        if(starting_status_pid.load(std::memory_order_relaxed)!=pid&&
+           native_status("starting","Recognizing launcher libraries before native API return"))
+            starting_status_pid.store(pid,std::memory_order_relaxed);
         auto started=std::chrono::steady_clock::now();
         uintptr_t base=0,native=0;int result=miapp_scan_runtime(miapp_layout,base,native);
-        if(result<0){native_status("error",miapp_scan_error());return MiappInstallState::Failed;}
+        if(result<0){publish_terminal_status(pid,"error",miapp_scan_error());return MiappInstallState::Failed;}
         if(result==1){
-            if(!miapp_validate_runtime()){native_status("error",miapp_scan_error());return MiappInstallState::Failed;}
+            if(!miapp_validate_runtime()){publish_terminal_status(pid,"error",miapp_scan_error());return MiappInstallState::Failed;}
             if(!patch(base)||!prefer_clone_labels(base)||!miapp_install_runtime_titles(native)){
-                native_status("error","Launcher patch installation failed; see MiAppDartBadge/MiAppRuntimeTitles log");return MiappInstallState::Failed;
+                publish_terminal_status(pid,"error","Launcher patch installation failed; see MiAppDartBadge/MiAppRuntimeTitles log");return MiappInstallState::Failed;
             }
-            native_status("ready","Launcher badge and title hooks installed");
+            publish_terminal_status(pid,"ready","Launcher badge and title hooks installed");
             auto elapsed=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
-            __android_log_print(ANDROID_LOG_INFO,"MiAppDartBadge","Launcher hooks ready before native API return in %.1f ms (PID %d)",elapsed,getpid());
+            __android_log_print(ANDROID_LOG_INFO,"MiAppDartBadge","Launcher hooks ready before native API return in %.1f ms (PID %d)",elapsed,pid);
             return MiappInstallState::Ready;
         }
         return MiappInstallState::Pending;
@@ -192,8 +241,9 @@ static void* install(void*){
         if(try_install()!=MiappInstallState::Pending)return nullptr;
         usleep(100000);
     }
-    startup.run(getpid(),[]{
-        native_status("error","Runtime AOT mapping not found after 60 seconds");
+    pid_t pid=getpid();
+    startup.run(pid,[pid]{
+        publish_terminal_status(pid,"error","Runtime AOT mapping not found after 60 seconds");
         __android_log_print(ANDROID_LOG_ERROR,"MiAppDartBadge","Runtime AOT mapping not found");
         return MiappInstallState::Failed;
     });
@@ -204,7 +254,10 @@ static void* install(void*){
 // cannot start a surviving child thread. Recheck the PID on native API use.
 void miapp_ensure_dart_badges(){
     pid_t pid=getpid();auto status=startup.state(pid);
-    if(status==MiappInstallState::Ready||status==MiappInstallState::Failed)return;
+    if(status==MiappInstallState::Ready||status==MiappInstallState::Failed){
+        if(published_status_pid.load(std::memory_order_acquire)!=pid)retry_terminal_status(pid);
+        return;
+    }
     char name[128]={};FILE* file=std::fopen("/proc/self/cmdline","r");
     if(file){std::fread(name,1,sizeof(name)-1,file);std::fclose(file);}
     // A native child can call us before it is renamed to com.miui.home.

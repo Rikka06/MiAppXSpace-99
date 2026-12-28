@@ -22,17 +22,19 @@
 
 ### 改动内容
 
-- **扩容至 99 槽**：`CloneSlots.java`、`CloneRegistry.java` 扩为 `998..900`（`LIMIT=100`），去掉占用自动顺延；`ProfileHook.java`、`ProfileBackend.java`、`ProfileControl.java` 显式传 `userId`，模块入口拒绝 `999`，等 `CloneRegistry.write()` 落盘后返回；同步 `AppInfo.java`、`strings.xml`、`module/{customize.sh,module.prop,status-description.sh}` 文案。
-- **拆分 `999` 与 `998..900`**：`NativePages.java`、`StockClone.java` 拆分 `stock-instance` 与 `module-instances` 查询，应用分身列表改为从 slot 3（`998`）开始；`ProfileBackend.java`、`SecurityUi.java` 解除模块分身存在时禁止删除 `999` 的限制；手机管家「应用管理」保留 `999` 显示（`ManagementHooks.java` 未动）。
-- **NoMount 与健康校验**：`module/prepare-native.sh` 在检测到 NoMount `hyper_os` 规则时先 `nm module unload` 再读原厂库，退出时 `trap` 恢复 `nm module load`；`ModuleHealth.java` 改为核对三个 `/system_ext/lib64/*.so` 实际 SHA-256 与 `miapp-native.status`，不再只看 `/proc/mounts`。
-- **原生修复**：`dart_badge.cpp` 修正 `cmp w16, #99`（`0x71018c1f` -> `0x71018e1f`）；`runtime_titles.cpp` 扩至 `900..999` 并用 `std::to_string(1001 - user)` 生成 `2..101` 后缀；`runtime_scan.cpp` 收窄至 `.apk`、`/libapp.so`、`/libapp_launcher.so` 并改用 `open` + `pread` 读 ELF 魔数，修复开机扫描 `libappfuse.so` 的 `SIGSEGV`；`ci/native_titles_test.cpp` 同步扩至 `900..999`。
+- **扩容至 99 槽**：`CloneSlots.java`、`CloneRegistry.java` 扩为 `998..900`（`LIMIT=100`），去掉占用自动顺延；`ProfileHook.java`、`ProfileBackend.java`、`ProfileControl.java` 显式传 `userId`，模块入口拒绝 `999`，等 `CloneRegistry.write()` 落盘后返回；同步 `AppInfo.java`、`strings.xml`、`module/{customize.sh,module.prop,status-description.sh}` 文案与署名。
+- **拆分 `999` 与 `998..900`**：`NativePages.java`、`StockClone.java` 拆分 `stock-instance` 与 `module-instances` 查询，应用分身列表改为从 slot 3（`998`）开始，系统分身 `999` 默认名去掉末尾 `2`；`ProfileBackend.java`、`SecurityUi.java` 解除模块分身存在时禁止删除 `999` 的限制；`ProfileHook.java` hook `isXSpaceActive()` 保障仅保留模块分身时重启路由正常；手机管家「应用管理」保留 `999` 显示。
+- **自定义名称与长按「管理分身」**：支持在「个性设置 -> 系统分身名称」与二级「分身管理」自定义/恢复分身名称，保存后通过 MIUIX 弹窗询问是否重启桌面生效；`ShortcutRenameHooks.java` 仅对 `900..999` 分身在桌面长按菜单注入「管理分身」，点击直达「分身管理」页；弹窗与输入框全部统一为 MIUIX 原生控件。
+- **选择弹窗滚动与空分身自动回收**：`SecurityUi.java` 改为可滚动列表支持最多 101 个实例同时展示与点击；`ProfileBackend.java`、`ProfileReset.java`、`AccountResetUi.java`、`LauncherCleanup.java`、`module/service.sh` 支持应用内删除与桌面/系统卸载后自动回收已空的 `900..998` 子用户（开机同步清理历史残留，修复 LSPosed 管理器空 `MiA...` 残留标签与 `launcher4x7.db` 残留图标）。
+- **NoMount、Direct Boot 与健康校验**：`module/prepare-native.sh` 在检测到 NoMount `hyper_os` 规则时先 `nm module unload` 再读原厂库，退出时 `trap` 恢复；`dart_badge.cpp` 将 `miapp-native.status` 写入 DE 目录并增加重试；`service.sh` 延后 `boot-spaces` 至 CE 解锁后执行并修复 BusyBox `stat` SELinux 上下文问题；`ModuleHealth.java` 核对三个 `/system_ext/lib64/*.so` 实际 SHA-256 与 `miapp-native.status`。
+- **原生修复**：`dart_badge.cpp` 修正 `cmp w16, #99`（`0x71018c1f` -> `0x71018e1f`）；`runtime_titles.cpp` 扩至 `900..999`（`999` 默认无后缀、`998..900` 为 `3..101`，支持 `miapp-custom-labels.tsv` 热重载）；`runtime_scan.cpp` 收窄至 `.apk`、`/libapp.so`、`/libapp_launcher.so` 并改用 `open` + `pread` 读 ELF 魔数，修复开机扫描 `libappfuse.so` 的 `SIGSEGV`。
 
 ### 分身编号
 
 | 名称（示例） | `userId` | 类型 |
 | :--- | :--- | :--- |
 | 应用 | `0` | 主应用 |
-| 应用 2 | `999` | 系统自带分身 |
+| 应用 | `999` | 系统自带分身（默认无后缀，可自定义改名） |
 | 应用 3 | `998` | 模块槽位 1 |
 | ... | ... | ... |
 | 应用 101 | `900` | 模块槽位 99 |
@@ -41,7 +43,7 @@
 
 前置：Magisk 或 KernelSU（KernelSU 需先装并重启激活支持系统文件映射的元模块，实测 NoMount `v2.4.0`）、支持 libxposed API 102 的 LSPosed + Zygisk。
 
-1. 从 [Releases](https://github.com/Rikka06/MiAppXSpace-99/releases) 下载 `MiAppXSpace-1.0.8.zip` 并刷入（内含自动安装的 Hook APK）。
+1. 从 [Releases](https://github.com/Rikka06/MiAppXSpace-99/releases) 下载最新 `MiAppXSpace-1.0.9.zip` 并刷入（内含自动安装的 Hook APK）。
 2. 在 LSPosed 启用 **MiApp XSpace**，勾选 `system`、`com.miui.home`、`com.miui.securitycore`、`com.miui.securitycenter`、`com.android.systemui`、`com.android.settings`。
 3. 重启后在「应用设置 -> 应用双开」管理分身。
 4. Android 17 下若主用户开代理应用时分身断网，另装 [VpnCloneHook](https://github.com/Rikka06/VpnCloneHook)。
@@ -83,7 +85,7 @@ python ci/check_modern.py
 python ci/verify_package.py
 ```
 
-输出：`dist/bridge.apk`、`dist/MiAppXSpace-1.0.8.zip`。本地签名 `.local/signing.p12` 已被 `.gitignore` 忽略。
+输出：`dist/bridge.apk`、`dist/MiAppXSpace-1.0.9.zip`。本地签名 `.local/signing.p12` 已被 `.gitignore` 忽略。
 
 ### 未完成项
 
@@ -116,17 +118,19 @@ Tested only on the environment below, up to **15 cloned apps** without issues. O
 
 ### Changes vs Upstream
 
-- **99-slot expansion**: `CloneSlots.java` and `CloneRegistry.java` cover `998..900` (`LIMIT=100`) without auto-shifting; `ProfileHook.java`, `ProfileBackend.java`, and `ProfileControl.java` pass explicit `userId`, reject `999` in the module creation entry, and wait for `CloneRegistry.write()`; labels updated in `AppInfo.java`, `strings.xml`, and `module/{customize.sh,module.prop,status-description.sh}`.
-- **Split `999` and `998..900`**: `NativePages.java` and `StockClone.java` separate `stock-instance` and `module-instances` queries, starting the app-clone list at slot 3 (`998`); `ProfileBackend.java` and `SecurityUi.java` allow deleting `999` while module clones exist; `ManagementHooks.java` keeps `999` visible.
-- **NoMount & health checks**: `module/prepare-native.sh` runs `nm module unload` before reading stock libraries when active NoMount `hyper_os` rules exist and restores `nm module load` in an exit `trap`; `ModuleHealth.java` checks actual `/system_ext/lib64/*.so` SHA-256 and `miapp-native.status` instead of `/proc/mounts` alone.
-- **Native fixes**: `dart_badge.cpp` fixes `cmp w16, #99` (`0x71018c1f` -> `0x71018e1f`); `runtime_titles.cpp` covers `900..999` with `std::to_string(1001 - user)` (`2..101`); `runtime_scan.cpp` limits scanning to `.apk`, `/libapp.so`, and `/libapp_launcher.so` using `open` + `pread` (fixes boot `SIGSEGV` on `libappfuse.so`); `ci/native_titles_test.cpp` updated to `900..999`.
+- **99-slot expansion**: `CloneSlots.java` and `CloneRegistry.java` cover `998..900` (`LIMIT=100`) without auto-shifting; `ProfileHook.java`, `ProfileBackend.java`, and `ProfileControl.java` pass explicit `userId`, reject `999` in the module creation entry, and wait for `CloneRegistry.write()`; attribution and labels updated in `AppInfo.java`, `strings.xml`, and `module/{customize.sh,module.prop,status-description.sh}`.
+- **Split `999` and `998..900`**: `NativePages.java` and `StockClone.java` separate `stock-instance` and `module-instances` queries, starting the app-clone list at slot 3 (`998`) and dropping the trailing `2` from stock `999`'s default label; `ProfileBackend.java` and `SecurityUi.java` allow deleting `999` while module clones exist; `ProfileHook.java` hooks `isXSpaceActive()` to preserve routing after reboot when only module clones exist; `ManagementHooks.java` keeps `999` visible.
+- **Custom rename & long-press "Manage clone"**: Supports per-clone custom names across settings, chooser, app management, recents, and launcher with a MIUIX confirmation dialog offering to restart the launcher to apply desktop label changes; `ShortcutRenameHooks.java` adds a "管理分身" shortcut to `900..999` clone long-press menus (leaving owner `0` untouched) that jumps directly to the clone management page; all dialogs use native MIUIX components.
+- **Scrollable chooser & empty-space auto-reclaim**: `SecurityUi.java` switches the login/share chooser to a scrollable list supporting up to 101 instances; `ProfileBackend.java`, `ProfileReset.java`, `AccountResetUi.java`, `LauncherCleanup.java`, and `module/service.sh` automatically reclaim empty `900..998` clone users on in-app deletion or external/desktop uninstall (plus post-boot cleanup), preventing ghost `MiA...` tabs in LSPosed Manager and stale `launcher4x7.db` icons.
+- **NoMount, Direct Boot & health checks**: `module/prepare-native.sh` runs `nm module unload` before reading stock libraries when active NoMount `hyper_os` rules exist and restores `nm module load` in an exit `trap`; `dart_badge.cpp` writes `miapp-native.status` to DE storage with retry; `service.sh` defers `boot-spaces` until CE unlock and fixes BusyBox `stat` SELinux context handling; `ModuleHealth.java` checks actual `/system_ext/lib64/*.so` SHA-256 and `miapp-native.status`.
+- **Native fixes**: `dart_badge.cpp` fixes `cmp w16, #99` (`0x71018c1f` -> `0x71018e1f`); `runtime_titles.cpp` covers `900..999` (`999` plain base name, `998..900` numbered `3..101`, hot-reloading `miapp-custom-labels.tsv`); `runtime_scan.cpp` limits scanning to `.apk`, `/libapp.so`, and `/libapp_launcher.so` using `open` + `pread` (fixes boot `SIGSEGV` on `libappfuse.so`).
 
 ### Slot Numbering
 
 | Name (Example) | `userId` | Type |
 | :--- | :--- | :--- |
 | App | `0` | Owner app |
-| App 2 | `999` | Stock system clone |
+| App | `999` | Stock system clone (no default suffix; renameable) |
 | App 3 | `998` | Module slot 1 |
 | ... | ... | ... |
 | App 101 | `900` | Module slot 99 |
@@ -135,7 +139,7 @@ Tested only on the environment below, up to **15 cloned apps** without issues. O
 
 Requires Magisk or KernelSU (on KernelSU, install and activate a system-overlay metamodule first; tested with NoMount `v2.4.0`) and LSPosed + Zygisk supporting libxposed API 102.
 
-1. Flash `MiAppXSpace-1.0.8.zip` from [Releases](https://github.com/Rikka06/MiAppXSpace-99/releases) (bundles the Hook APK).
+1. Flash the latest `MiAppXSpace-1.0.9.zip` from [Releases](https://github.com/Rikka06/MiAppXSpace-99/releases) (bundles the Hook APK).
 2. Enable **MiApp XSpace** in LSPosed for `system`, `com.miui.home`, `com.miui.securitycore`, `com.miui.securitycenter`, `com.android.systemui`, and `com.android.settings`.
 3. Reboot and manage clones under Settings -> Apps -> Dual apps.
 4. For Android 17 owner proxy connectivity in clones, install [VpnCloneHook](https://github.com/Rikka06/VpnCloneHook) separately.
@@ -171,7 +175,7 @@ python ci/check_modern.py
 python ci/verify_package.py
 ```
 
-Outputs: `dist/bridge.apk`, `dist/MiAppXSpace-1.0.8.zip`. `.local/signing.p12` is git-ignored.
+Outputs: `dist/bridge.apk`, `dist/MiAppXSpace-1.0.9.zip`. `.local/signing.p12` is git-ignored.
 
 ### Pending
 

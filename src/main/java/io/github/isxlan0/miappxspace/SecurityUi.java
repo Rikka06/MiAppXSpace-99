@@ -1,3 +1,5 @@
+// Modifications Copyright (c) 2026 RikkaX | https://github.com/Rikka06/MiAppXSpace-99
+// PolyForm Noncommercial License 1.0.0 (noncommercial only; upstream isxlan0/MiAppRepeatedlyPass is MIT)
 package io.github.isxlan0.miappxspace;
 
 import android.app.*;
@@ -86,6 +88,42 @@ final class SecurityUi {
         ProfileStartup.boot(ProfileBackend.service("activity","android.app.IActivityManager"),
                             ProfileBackend.service("user","android.os.IUserManager"),id);
     }
+    static int defaultChooserMaxHeight(int screenHeightPx,float density){
+        int maxPx=(int)(420*density+.5f),minPx=(int)(220*density+.5f);
+        return Math.min(maxPx,Math.max(minPx,(int)(screenHeightPx*.55f)));
+    }
+    static int chooserListMaxHeight(int containerHeightMode,int containerHeightSize,int verticalPadding,int footerHeight,int defaultMaxHeight){
+        int cap=Math.max(0,defaultMaxHeight);
+        if(containerHeightMode==View.MeasureSpec.UNSPECIFIED)return cap;
+        int available=Math.max(0,containerHeightSize-verticalPadding-footerHeight);
+        return Math.min(cap,available);
+    }
+    static int clampChooserListHeight(int heightMode,int heightSize,int maxHeight){
+        int cap=Math.max(0,maxHeight);
+        return heightMode==View.MeasureSpec.UNSPECIFIED?cap:Math.min(Math.max(0,heightSize),cap);
+    }
+    private static final class ChooserListView extends ListView {
+        int maxHeight;
+        ChooserListView(Context context,int maxHeight){super(context);this.maxHeight=maxHeight;}
+        @Override protected void onMeasure(int widthMeasureSpec,int heightMeasureSpec){
+            int limit=clampChooserListHeight(MeasureSpec.getMode(heightMeasureSpec),MeasureSpec.getSize(heightMeasureSpec),maxHeight);
+            super.onMeasure(widthMeasureSpec,MeasureSpec.makeMeasureSpec(limit,MeasureSpec.AT_MOST));
+        }
+        @Override public boolean dispatchTouchEvent(MotionEvent ev){
+            // MIUIX AlertDialog wraps @android:id/custom in NestedScrollViewExpandContainer,
+            // which intercepts vertical drags unless the scrollable child disallows it.
+            ViewParent parent=getParent();
+            if(parent!=null){
+                int action=ev.getActionMasked();
+                if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_MOVE){
+                    if(canScrollVertically(1)||canScrollVertically(-1))parent.requestDisallowInterceptTouchEvent(true);
+                }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                    parent.requestDisallowInterceptTouchEvent(false);
+                }
+            }
+            return super.dispatchTouchEvent(ev);
+        }
+    }
     static void chooser(Object runner,Intent outer,String pkg,int[] ids)throws Exception{
         Activity activity=(Activity)JavaBindings.get("resolver.activity",runner);Context context=activity;
         Intent original=outer.getParcelableExtra("android.intent.extra.xspace_resolver_activity_original_intent");
@@ -103,26 +141,77 @@ final class SecurityUi {
         for(int id:ids)if(id==saved){launch(runner,original,outer,id);return;}
         Object builder=JavaBindings.get("resolver.builder",runner);
         JavaBindings.call("dialog.cancelable",builder,false);JavaBindings.call("dialog.icon",builder);JavaBindings.call("dialog.title",builder,"选择要使用的应用");
-        LinearLayout content=new LinearLayout(context);content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(context,20),dp(context,6),dp(context,20),dp(context,8));
+        android.util.DisplayMetrics dm=context.getResources().getDisplayMetrics();
+        int defaultMaxHeight=defaultChooserMaxHeight(dm.heightPixels,dm.density);
         CheckBox remember=new CheckBox(context);remember.setText("下次默认选择此项，不再提示");
-        LinearLayout list=new LinearLayout(context);list.setOrientation(LinearLayout.VERTICAL);
-        CharSequence label=context.getPackageManager().getApplicationLabel(context.getPackageManager().getApplicationInfo(pkg,0));
-        for(int id:ids){
-            LinearLayout row=new LinearLayout(context);row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(dp(context,8),dp(context,12),dp(context,8),dp(context,12));
-            ImageView image=new ImageView(context);
-            android.graphics.drawable.Drawable fresh=context.getPackageManager().getApplicationIcon(pkg);
-            image.setImageDrawable(id==0?fresh:context.getPackageManager().getUserBadgedIcon(fresh,(UserHandle)HookReflect.newInstance(UserHandle.class,id)));
-            row.addView(image,new LinearLayout.LayoutParams(dp(context,48),dp(context,48)));
-            TextView text=new TextView(context);text.setText(CloneSlots.label(label,id));text.setTextSize(17);text.setPadding(dp(context,16),0,0,0);row.addView(text);
-            row.setContentDescription(label+"，"+name(id));row.setOnClickListener(v->{
-                try{
-                    if(remember.isChecked())prefs.edit().putInt(savedKey,id).apply();
-                    launch(runner,original,outer,id);
-                }catch(Exception e){message(context,e);}
-            });list.addView(row);
-        }
-        ScrollView scroll=new ScrollView(context);scroll.addView(list);content.addView(scroll,new LinearLayout.LayoutParams(-1,Math.min(dp(context,360),dp(context,76)*ids.length)));
-        content.addView(remember);JavaBindings.call("dialog.view",builder,content);
+        android.content.pm.PackageManager pm=context.getPackageManager();
+        CharSequence label=pm.getApplicationLabel(pm.getApplicationInfo(pkg,0));
+        Map<Integer,String> customLabels=NativePages.labels(pkg);
+        android.graphics.drawable.Drawable baseIcon=pm.getApplicationIcon(pkg);
+        android.util.SparseArray<android.graphics.drawable.Drawable> iconCache=new android.util.SparseArray<>();
+        ChooserListView listView=new ChooserListView(context,defaultMaxHeight);
+        listView.setDivider(null);listView.setDividerHeight(0);
+        listView.setVerticalScrollBarEnabled(true);listView.setScrollbarFadingEnabled(false);
+        listView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        listView.setNestedScrollingEnabled(true);
+        listView.setAdapter(new BaseAdapter(){
+            @Override public int getCount(){return ids.length;}
+            @Override public Object getItem(int position){return ids[position];}
+            @Override public long getItemId(int position){return ids[position];}
+            @Override public View getView(int position,View convertView,ViewGroup parent){
+                LinearLayout row;ImageView image;TextView text;
+                if(convertView instanceof LinearLayout&&((LinearLayout)convertView).getChildCount()==2){
+                    row=(LinearLayout)convertView;image=(ImageView)row.getChildAt(0);text=(TextView)row.getChildAt(1);
+                }else{
+                    row=new LinearLayout(context);row.setOrientation(LinearLayout.HORIZONTAL);row.setGravity(Gravity.CENTER_VERTICAL);
+                    row.setPadding(dp(context,8),dp(context,12),dp(context,8),dp(context,12));
+                    row.setLayoutParams(new AbsListView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+                    image=new ImageView(context);row.addView(image,new LinearLayout.LayoutParams(dp(context,48),dp(context,48)));
+                    text=new TextView(context);text.setTextSize(17);text.setPadding(dp(context,16),0,0,0);
+                    text.setMaxLines(2);text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    row.addView(text,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1f));
+                }
+                int id=ids[position];
+                android.graphics.drawable.Drawable icon=iconCache.get(id);
+                if(icon==null){
+                    android.graphics.drawable.Drawable.ConstantState state=baseIcon.getConstantState();
+                    android.graphics.drawable.Drawable fresh=state!=null?state.newDrawable(context.getResources()).mutate():baseIcon;
+                    icon=id==0?fresh:pm.getUserBadgedIcon(fresh,UserHandle.getUserHandleForUid(id*100000));
+                    iconCache.put(id,icon);
+                }
+                image.setImageDrawable(icon);
+                text.setText(CloneSlots.pickerLabel(label,id,customLabels));
+                row.setContentDescription(label+"，"+name(id));
+                return row;
+            }
+        });
+        listView.setOnItemClickListener((parent,view,position,rowId)->{
+            if(!valid(context))return;
+            int id=ids[position];
+            try{
+                if(remember.isChecked())prefs.edit().putInt(savedKey,id).apply();
+                launch(runner,original,outer,id);
+            }catch(Exception e){message(context,e);}
+        });
+        LinearLayout content=new LinearLayout(context){
+            @Override protected void onMeasure(int widthMeasureSpec,int heightMeasureSpec){
+                int mode=MeasureSpec.getMode(heightMeasureSpec),size=MeasureSpec.getSize(heightMeasureSpec);
+                int pad=getPaddingTop()+getPaddingBottom(),footer=0;
+                if(mode!=MeasureSpec.UNSPECIFIED){
+                    measureChildWithMargins(remember,widthMeasureSpec,0,MeasureSpec.makeMeasureSpec(Math.max(0,size),MeasureSpec.AT_MOST),0);
+                    MarginLayoutParams lp=(MarginLayoutParams)remember.getLayoutParams();
+                    footer=remember.getMeasuredHeight()+lp.topMargin+lp.bottomMargin;
+                }
+                listView.maxHeight=chooserListMaxHeight(mode,size,pad,footer,defaultMaxHeight);
+                super.onMeasure(widthMeasureSpec,heightMeasureSpec);
+            }
+        };
+        content.setOrientation(LinearLayout.VERTICAL);content.setPadding(dp(context,20),dp(context,6),dp(context,20),dp(context,8));
+        content.addView(listView,new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams rememberLp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        rememberLp.topMargin=dp(context,6);
+        content.addView(remember,rememberLp);
+        JavaBindings.call("dialog.view",builder,content);
         JavaBindings.call("dialog.cancel",builder,android.R.string.cancel,(DialogInterface.OnClickListener)(d,n)->activity.finish());
     }
     static void launch(Object runner,Intent original,Intent outer,int id)throws Exception{

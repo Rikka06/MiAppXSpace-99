@@ -1,3 +1,5 @@
+// Modifications Copyright (c) 2026 RikkaX | https://github.com/Rikka06/MiAppXSpace-99
+// PolyForm Noncommercial License 1.0.0 (noncommercial only; upstream isxlan0/MiAppRepeatedlyPass is MIT)
 package io.github.isxlan0.miappxspace;
 
 import android.content.Context;
@@ -39,7 +41,7 @@ final class ManagementHooks {
         if(!cloneUser(user))return original;
         PackageInfo copy=copy(original);
         ApplicationInfo owner=(ApplicationInfo)Reflect.call(pm,"getApplicationInfoAsUser",original.packageName,0,0);
-        copy.applicationInfo.nonLocalizedLabel=CloneSlots.label(owner.loadLabel(pm),user);
+        copy.applicationInfo.nonLocalizedLabel=CloneSlots.pickerLabel(owner.loadLabel(pm),user,NativePages.labels(original.packageName));
         return copy;
     }
 

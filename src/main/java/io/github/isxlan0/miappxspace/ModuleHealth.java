@@ -10,7 +10,7 @@ import java.util.*;
 /** Manager description: normal unless a current report contains an actual error. */
 final class ModuleHealth {
     static final String NORMAL="✓ 正常运行中";
-    static final String DESCRIPTION="额外增加系统分身数量,使系统最多支持100个分身(系统自带一个+模块提供99个位置) Github:isxlan0/MiAppRepeatedlyPass";
+    static final String DESCRIPTION="额外增加系统分身数量，最多支持 100 个分身（系统 1 个 + 模块 99 个）| by RikkaX | GitHub: Rikka06/MiAppXSpace-99";
     private static final String[] SYSTEM_LIBS={
         "libhyper_os_security_public.so",
         "libhyper_os_bundle_public.so",
@@ -46,6 +46,8 @@ final class ModuleHealth {
         }
         return "";
     }
+    static final File DESKTOP_STATUS_DE=new File("/data/user_de/0/com.miui.home/files/miapp-native.status");
+    static final File DESKTOP_STATUS_CE=new File("/data/user/0/com.miui.home/files/miapp-native.status");
     static String desktopStatusIssue(File statusFile,Properties desktop) {
         if(!statusFile.isFile())return "桌面原生状态缺失：miapp-native.status 未生成（元模块未生效或桌面未重启）";
         if(desktop.isEmpty())return "桌面原生状态未更新：当前启动/版本未生成 miapp-native.status";
@@ -53,6 +55,13 @@ final class ModuleHealth {
         if(!"ready".equals(state)&&!"starting".equals(state)&&!"error".equals(state))
             return "桌面原生状态异常："+state;
         return launcherIssue(desktop);
+    }
+    static String desktopStatus(File primaryFile,File legacyFile,String boot,String build) {
+        Properties desktop=currentReport(primaryFile,boot,build);
+        if(!desktop.isEmpty())return desktopStatusIssue(primaryFile,desktop);
+        Properties legacy=currentReport(legacyFile,boot,build);
+        if(!legacy.isEmpty())return desktopStatusIssue(legacyFile,legacy);
+        return desktopStatusIssue(primaryFile.isFile()?primaryFile:legacyFile,desktop);
     }
     static String evaluate(Properties hook,String nativeState,String nativeDetail,String launcher) {
         if("error".equals(nativeState))return "系统库异常："+nativeDetail;
@@ -104,9 +113,7 @@ final class ModuleHealth {
         if(new File(module,"skip_mount").exists()){
             nativeState="error";nativeDetail="系统库挂载已跳过；查看 system-prepare.log";
         }
-        File desktopFile=new File("/data/user/0/com.miui.home/files/miapp-native.status");
-        Properties desktop=currentReport(desktopFile,boot,build);
-        String launcher=desktopStatusIssue(desktopFile,desktop);
+        String launcher=desktopStatus(DESKTOP_STATUS_DE,DESKTOP_STATUS_CE,boot,build);
         if(nativeState.isEmpty()||"ready".equals(nativeState)) {
             String overlay=nativeOverlayIssue(module,new File("/system_ext/lib64"));
             if(!overlay.isEmpty()){nativeState="error";nativeDetail=overlay;}

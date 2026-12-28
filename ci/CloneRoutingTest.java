@@ -43,6 +43,17 @@ public final class CloneRoutingTest {
         check(tokens.lookup(token,"provider",999,"client",102)==CallingRelations.NONE,"token is bound to calling user");
         check(tokens.lookup(token,"provider",0,"other",102)==CallingRelations.NONE,"token is bound to target package");
         check(tokens.lookup(token,"provider",0,"client",200000)==CallingRelations.NONE,"consent token expires");
-        System.out.println("PASS: generic callback routes, provider identity, ambiguity/expiry, explicit ask and removed defaults");
+        int portraitCap=SecurityUi.defaultChooserMaxHeight(2670,3.0f);
+        check(portraitCap==1260,"portrait chooser height cap scales to 420dp");
+        int landscapeCap=SecurityUi.defaultChooserMaxHeight(1200,3.0f);
+        check(landscapeCap==660,"landscape chooser height respects 220dp floor and 55% ratio");
+        check(SecurityUi.chooserListMaxHeight(android.view.View.MeasureSpec.UNSPECIFIED,0,42,162,portraitCap)==portraitCap,"unspecified parent keeps bounded list height");
+        check(SecurityUi.chooserListMaxHeight(android.view.View.MeasureSpec.AT_MOST,1800,42,162,portraitCap)==portraitCap,"tall dialog caps list at default max height");
+        check(SecurityUi.chooserListMaxHeight(android.view.View.MeasureSpec.AT_MOST,700,42,162,landscapeCap)==496,"compact dialog reserves padding and remember footer");
+        check(SecurityUi.chooserListMaxHeight(android.view.View.MeasureSpec.AT_MOST,150,42,162,landscapeCap)==0,"tiny dialog never produces negative height");
+        check(SecurityUi.clampChooserListHeight(android.view.View.MeasureSpec.UNSPECIFIED,0,portraitCap)==portraitCap,"ListView never stays UNSPECIFIED and collapses to 1 row");
+        check(SecurityUi.clampChooserListHeight(android.view.View.MeasureSpec.AT_MOST,500,portraitCap)==500,"ListView honors smaller parent bound");
+        check(SecurityUi.clampChooserListHeight(android.view.View.MeasureSpec.EXACTLY,1500,portraitCap)==portraitCap,"ListView clamps above maxHeight");
+        System.out.println("PASS: generic callback routes, provider identity, ambiguity/expiry, explicit ask, removed defaults and chooser layout bounds");
     }
 }

@@ -42,6 +42,8 @@ def verify():
         check(props['version'] == release.version and props['versionCode'] == str(release.version_code),
               'Module version differs from CHANGELOG.md')
         check(props['description'].startswith('[✓ 正常运行中] '), 'Module description must default to normal')
+        check('RikkaX' in props.get('author', '') and 'Rikka06/MiAppXSpace-99' in props['description'],
+              'Module metadata must carry fork author and repository')
         for entry in package.infolist():
             path = Path(entry.filename)
             check(not path.is_absolute() and '..' not in path.parts and '\\' not in entry.filename,
@@ -70,6 +72,8 @@ def verify():
         check(b'Lde/robv/android/xposed/' not in dex, 'Legacy classes or references remain')
         check(b'Lio/github/libxposed/service/XposedProvider;' in dex, 'Framework service provider missing')
         check(b'Lio/github/isxlan0/miappxspace/ModuleStatusProvider;' not in dex, 'Obsolete full-health app provider remains')
+        check(b'https://github.com/Rikka06/MiAppXSpace-99' in dex and b'RikkaX' in dex,
+              'APK DEX must contain fork author and GitHub repository URL')
     badging = output(build.TOOLS / 'aapt2.exe', 'dump', 'badging', apk)
     package_name = build.release_metadata()[2]
     check(f"name='{package_name}'" in badging and f"versionCode='{release.version_code}'" in badging

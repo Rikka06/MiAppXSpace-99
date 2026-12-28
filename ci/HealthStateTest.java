@@ -44,6 +44,24 @@ public final class HealthStateTest {
             check(ModuleHealth.currentReport(report,"boot-b","build-a").isEmpty(),"previous boot error retained");
             check(ModuleHealth.currentReport(report,"boot-a","build-b").isEmpty(),"previous build error retained");
             check(ModuleHealth.currentReport(folder.resolve("missing").toFile(),"boot-a","build-a").isEmpty(),"missing report not optional");
+            check(ModuleHealth.DESKTOP_STATUS_DE.getPath().replace('\\','/').equals("/data/user_de/0/com.miui.home/files/miapp-native.status"),"desktop status must default to DE storage");
+            File deStatus=folder.resolve("de.status").toFile(),ceStatus=folder.resolve("ce.status").toFile();
+            check(ModuleHealth.desktopStatus(deStatus,ceStatus,"boot-a","build-a").contains("桌面原生状态缺失"),"missing DE and CE status not reported");
+            Properties staleDesktop=new Properties();staleDesktop.setProperty("boot","boot-old");staleDesktop.setProperty("build","build-a");staleDesktop.setProperty("state","ready");
+            HealthFiles.write(ceStatus,staleDesktop);
+            check(ModuleHealth.desktopStatus(deStatus,ceStatus,"boot-a","build-a").contains("桌面原生状态未更新"),"stale CE status must report stale");
+            Properties readyDesktop=new Properties();readyDesktop.setProperty("boot","boot-a");readyDesktop.setProperty("build","build-a");readyDesktop.setProperty("state","ready");
+            HealthFiles.write(deStatus,readyDesktop);
+            check(ModuleHealth.desktopStatus(deStatus,ceStatus,"boot-a","build-a").isEmpty(),"current DE status must ignore stale CE status");
+            Properties badState=new Properties();badState.setProperty("boot","boot-a");badState.setProperty("build","build-a");badState.setProperty("state","weird");
+            HealthFiles.write(deStatus,badState);
+            check(ModuleHealth.desktopStatus(deStatus,ceStatus,"boot-a","build-a").contains("桌面原生状态异常：weird"),"invalid DE status state lost");
+            Files.delete(deStatus.toPath());
+            HealthFiles.write(ceStatus,readyDesktop);
+            check(ModuleHealth.desktopStatus(deStatus,ceStatus,"boot-a","build-a").isEmpty(),"current CE fallback must still be accepted");
+            HealthFiles.write(deStatus,staleDesktop);
+            Files.delete(ceStatus.toPath());
+            check(ModuleHealth.desktopStatus(deStatus,ceStatus,"boot-a","build-a").contains("桌面原生状态未更新"),"stale DE status must report stale");
         }finally{try(java.util.stream.Stream<Path> files=Files.list(folder)){for(Path f:(Iterable<Path>)files::iterator)Files.delete(f);}Files.delete(folder);}
         System.out.println("PASS: no-error default, optional startup reports, real failures, stale-report filtering and atomic description");
     }

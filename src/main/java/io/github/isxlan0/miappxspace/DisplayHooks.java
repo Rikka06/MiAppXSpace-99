@@ -1,3 +1,5 @@
+// Modifications Copyright (c) 2026 RikkaX | https://github.com/Rikka06/MiAppXSpace-99
+// PolyForm Noncommercial License 1.0.0 (noncommercial only; upstream isxlan0/MiAppRepeatedlyPass is MIT)
 package io.github.isxlan0.miappxspace;
 
 import android.app.ActivityManager;
@@ -10,6 +12,52 @@ import java.util.*;
 /** Labels only copies returned to launcher/UI callers; stored package identity is unchanged. */
 final class DisplayHooks {
     static Context context;
+    private static volatile Object launcherService;
+    private static volatile Properties cachedLabels=new Properties();
+    private static volatile long labelChecked;
+    static void invalidateLabels(){labelChecked=0;}
+    static void notifyPackageChanged(int id,String pkg){
+        if(!isClone(id)||pkg==null||!Registry.PACKAGE.matcher(pkg).matches())return;
+        try{
+            Object svc=launcherService;
+            if(svc==null)svc=Class.forName("android.os.ServiceManager").getMethod("getService",String.class).invoke(null,"launcherapps");
+            if(svc==null)return;
+            android.os.Handler handler=(android.os.Handler)HookReflect.getObjectField(svc,"mCallbackHandler");
+            Object target=svc;
+            Runnable task=()->{
+                try{
+                    android.os.UserHandle user=android.os.UserHandle.getUserHandleForUid(id*100000);
+                    android.os.RemoteCallbackList<?> listeners=(android.os.RemoteCallbackList<?>)HookReflect.getObjectField(target,"mListeners");
+                    int n=listeners.beginBroadcast(),sent=0;
+                    try{
+                        for(int i=0;i<n;i++){
+                            Object listener=listeners.getBroadcastItem(i);
+                            Object cookie=listeners.getBroadcastCookie(i);
+                            if(!Boolean.TRUE.equals(Reflect.call(target,"isEnabledProfileOf",cookie,user,"onPackageModified")))continue;
+                            if(!Boolean.TRUE.equals(Reflect.call(target,"isPackageVisibleToListener",pkg,cookie,user)))continue;
+                            try{Reflect.call(listener,"onPackageChanged",user,pkg);sent++;}
+                            catch(Throwable e){android.util.Log.w(ProfileHook.TAG,"onPackageChanged callback failed for "+pkg+" u"+id,e);}
+                        }
+                    }finally{listeners.finishBroadcast();}
+                    android.util.Log.i(ProfileHook.TAG,"notifyPackageChanged pkg="+pkg+" u="+id+" sent="+sent+"/"+n);
+                }catch(Throwable e){android.util.Log.w(ProfileHook.TAG,"notifyPackageChanged dispatch failed for "+pkg+" u"+id,e);}
+            };
+            if(handler!=null)handler.post(task);else task.run();
+        }catch(Throwable e){android.util.Log.w(ProfileHook.TAG,"notifyPackageChanged failed for "+pkg+" u"+id,e);}
+    }
+    static Properties labels(){
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(labelChecked==0||now-labelChecked>500){
+            try{cachedLabels=CloneRegistry.read();}
+            catch(java.io.IOException e){android.util.Log.e(ProfileHook.TAG,"Label registry unavailable",e);}
+            labelChecked=now;
+        }
+        return cachedLabels;
+    }
+    static String displayLabel(String pkg,int id)throws Exception{
+        String custom=CloneSlots.customLabel(labels(),id,pkg);
+        return custom!=null?custom:CloneSlots.label(baseLabel(pkg),id);
+    }
     static boolean isClone(int id){return id==999||ProfileHook.extra(id);}
     static boolean uiCaller(){
         try{
@@ -27,10 +75,10 @@ final class DisplayHooks {
         return owner.loadLabel(context.getPackageManager());
     }
     static ApplicationInfo app(ApplicationInfo original,int id)throws Exception{
-        ApplicationInfo copy=new ApplicationInfo(original);copy.nonLocalizedLabel=CloneSlots.label(baseLabel(copy.packageName),id);return copy;
+        ApplicationInfo copy=new ApplicationInfo(original);copy.nonLocalizedLabel=displayLabel(copy.packageName,id);return copy;
     }
     static ActivityInfo activity(ActivityInfo original,int id)throws Exception{
-        ActivityInfo copy=new ActivityInfo(original);copy.nonLocalizedLabel=CloneSlots.label(baseLabel(copy.packageName),id);
+        ActivityInfo copy=new ActivityInfo(original);copy.nonLocalizedLabel=displayLabel(copy.packageName,id);
         copy.applicationInfo=app(original.applicationInfo,id);return copy;
     }
     static void install(ClassLoader loader)throws Throwable{
@@ -52,6 +100,7 @@ final class DisplayHooks {
         Class<?> launcher=HookReflect.findClass("com.android.server.pm.LauncherAppsService$LauncherAppsImpl",loader);
         HookCallback launcherLabels=new HookCallback(){
             @Override protected void afterHookedMethod(Param m)throws Throwable{
+                launcherService=m.thisObject;
                 if(m.hasThrowable()||m.getResult()==null)return;
                 Object result=m.getResult();List<?> list=(List<?>)Reflect.call(result,"getList");
                 for(Object entry:list){
@@ -61,6 +110,19 @@ final class DisplayHooks {
             }
         };
         Hooks.hookAllMethods(launcher,"getLauncherActivities",launcherLabels);
+        Hooks.hookAllMethods(launcher,"resolveLauncherActivityInternal",new HookCallback(){
+            @Override protected void afterHookedMethod(Param m)throws Throwable{
+                launcherService=m.thisObject;
+                if(m.hasThrowable()||m.getResult()==null)return;
+                Object entry=m.getResult();
+                ActivityInfo info=(ActivityInfo)Reflect.call(entry,"getActivityInfo");
+                if(info!=null&&info.applicationInfo!=null){
+                    int id=info.applicationInfo.uid/100000;
+                    if(isClone(id))Reflect.field(entry,"mActivityInfo",activity(info,id));
+                }
+            }
+        });
+        ShortcutRenameHooks.install(launcher);
         Class<?> tasks=HookReflect.findClass("com.android.server.wm.ActivityTaskManagerService",loader);
         HookCallback taskLabels=new HookCallback(){
             @Override protected void afterHookedMethod(Param m)throws Throwable{
@@ -73,7 +135,7 @@ final class DisplayHooks {
                     ActivityManager.TaskDescription old=(ActivityManager.TaskDescription)HookReflect.getObjectField(task,"taskDescription");
                     if(old==null)continue;
                     ActivityManager.TaskDescription copy=new ActivityManager.TaskDescription(old);
-                    HookReflect.callMethod(copy,"setLabel",CloneSlots.label(baseLabel(base.getComponent().getPackageName()),id));
+                    HookReflect.callMethod(copy,"setLabel",displayLabel(base.getComponent().getPackageName(),id));
                     HookReflect.setObjectField(task,"taskDescription",copy);
                 }
             }

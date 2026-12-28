@@ -2,5 +2,5 @@ id=miapp_xspace
 name=MiApp XSpace
 version=1.0.3
 versionCode=10003
-author=Xiao Lan
-description=[✓ 正常运行中] 额外增加系统分身数量,使系统最多支持100个分身(系统自带一个+模块提供99个位置) Github:isxlan0/MiAppRepeatedlyPass
+author=RikkaX (based on Xiao Lan)
+description=[✓ 正常运行中] 额外增加系统分身数量，最多支持 100 个分身（系统 1 个 + 模块 99 个）| by RikkaX | GitHub: Rikka06/MiAppXSpace-99

@@ -1,3 +1,5 @@
+// Modifications Copyright (c) 2026 RikkaX | https://github.com/Rikka06/MiAppXSpace-99
+// PolyForm Noncommercial License 1.0.0 (noncommercial only; upstream isxlan0/MiAppRepeatedlyPass is MIT)
 package io.github.isxlan0.miappxspace;
 
 import android.content.Intent;
@@ -20,7 +22,7 @@ final class LauncherCleanup {
         for(File file:files){
             if(!file.getCanonicalPath().startsWith(DATABASES.getCanonicalPath()+File.separator))throw new IOException("Database path escaped launcher directory");
             if(file.isDirectory())databases(file,result);
-            else if(file.getName().startsWith("launcher_")&&file.getName().endsWith(".db"))result.add(file);
+            else if(file.getName().startsWith("launcher")&&file.getName().endsWith(".db"))result.add(file);
         }
     }
     static List<Row> stale(SQLiteDatabase db,Properties registry)throws Exception{

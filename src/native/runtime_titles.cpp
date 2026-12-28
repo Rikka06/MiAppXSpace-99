@@ -1,6 +1,7 @@
 // Modifications Copyright (c) 2026 RikkaX | https://github.com/Rikka06/MiAppXSpace-99
 // PolyForm Noncommercial License 1.0.0 (noncommercial only; upstream isxlan0/MiAppRepeatedlyPass is MIT)
 #include <android/log.h>
+#include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <cstdlib>
@@ -22,39 +23,89 @@ static GetUser getUser=nullptr;
 static GetId getId=nullptr;
 using Encode=void(*)(void*,void*);
 static Encode encode=nullptr;
+struct LabelTable {
+    std::unordered_map<std::string,std::string> map;
+    ino_t inode=0;
+    time_t mtimeSec=0;
+    long mtimeNsec=0;
+    off_t size=-1;
+    bool present=false;
+};
 static std::mutex labelsMutex;
-static std::unordered_map<std::string,std::string> labels;
-static ino_t labelInode=0;
+static LabelTable ownerLabels;
+static LabelTable customLabels;
 #ifndef MIAPP_OWNER_LABELS_PATH
 #define MIAPP_OWNER_LABELS_PATH "/data/user_de/0/com.miui.home/files/miapp-owner-labels.tsv"
 #endif
-static std::string owner_label(const std::string& package){
-    std::lock_guard<std::mutex> guard(labelsMutex);
-    const char* path=MIAPP_OWNER_LABELS_PATH;struct stat state{};
-    if(!stat(path,&state)&&state.st_ino!=labelInode){
-        FILE* file=std::fopen(path,"r");
-        if(file){
-            std::unordered_map<std::string,std::string> next;char line[8192];
-            while(std::fgets(line,sizeof(line),file)){
-                char* tab=std::strchr(line,'\t');if(!tab)continue;*tab++=0;
-                size_t n=std::strlen(tab);while(n&&(tab[n-1]=='\n'||tab[n-1]=='\r'))tab[--n]=0;
-                if(n&&n<4096)next.emplace(line,tab);
-            }
-            std::fclose(file);labels.swap(next);labelInode=state.st_ino;
+#ifndef MIAPP_CUSTOM_LABELS_PATH
+#define MIAPP_CUSTOM_LABELS_PATH "/data/user_de/0/com.miui.home/files/miapp-custom-labels.tsv"
+#endif
+static void reload_table_locked(LabelTable& table,const char* path){
+    struct stat state{};
+    if(stat(path,&state)){
+        if(errno==ENOENT){
+            table.map.clear();table.inode=0;table.mtimeSec=0;table.mtimeNsec=0;table.size=-1;table.present=false;
         }
+        return;
     }
-    auto found=labels.find(package);return found==labels.end()?std::string():found->second;
+    if(table.present&&state.st_ino==table.inode&&state.st_mtim.tv_sec==table.mtimeSec&&
+       state.st_mtim.tv_nsec==table.mtimeNsec&&state.st_size==table.size)return;
+    FILE* file=std::fopen(path,"r");
+    if(!file)return;
+    std::unordered_map<std::string,std::string> next;char line[8192];
+    while(std::fgets(line,sizeof(line),file)){
+        size_t len=std::strlen(line);
+        if(len==sizeof(line)-1&&line[len-1]!='\n'){
+            int ch;while((ch=std::fgetc(file))!=EOF&&ch!='\n'){}
+            continue;
+        }
+        char* tab=std::strchr(line,'\t');if(!tab||tab==line)continue;*tab++=0;
+        size_t n=std::strlen(tab);while(n&&(tab[n-1]=='\n'||tab[n-1]=='\r'))tab[--n]=0;
+        bool hasText=false;
+        for(size_t i=0;i<n;i++){
+            unsigned char c=static_cast<unsigned char>(tab[i]);
+            if(c<0x20||c==0x7f)tab[i]=' ';
+            else if(c!=' ')hasText=true;
+        }
+        if(hasText&&n<4096)next[std::string(line)]=std::string(tab,n);
+    }
+    std::fclose(file);table.map.swap(next);
+    table.inode=state.st_ino;table.mtimeSec=state.st_mtim.tv_sec;
+    table.mtimeNsec=state.st_mtim.tv_nsec;table.size=state.st_size;table.present=true;
+}
+static std::string lookup_custom_locked(int32_t user,const std::string& package){
+    // When miapp-custom-labels.tsv exists (even 0 bytes), it is authoritative so clearing
+    // a custom label immediately reverts instead of falling back to stale owner-TSV entries.
+    const auto& source=customLabels.present?customLabels.map:ownerLabels.map;
+    auto found=source.find(std::to_string(user)+":"+package);
+    return (found==source.end()||found->second.empty()||found->second.size()>=4096)?std::string():found->second;
+}
+static std::string custom_label(int32_t user,const std::string& package){
+    std::lock_guard<std::mutex> guard(labelsMutex);
+    reload_table_locked(customLabels,MIAPP_CUSTOM_LABELS_PATH);
+    if(!customLabels.present)reload_table_locked(ownerLabels,MIAPP_OWNER_LABELS_PATH);
+    return lookup_custom_locked(user,package);
+}
+static std::string resolve_item_title(int32_t user,const std::string& package){
+    std::lock_guard<std::mutex> guard(labelsMutex);
+    reload_table_locked(customLabels,MIAPP_CUSTOM_LABELS_PATH);
+    reload_table_locked(ownerLabels,MIAPP_OWNER_LABELS_PATH);
+    std::string custom=lookup_custom_locked(user,package);
+    if(!custom.empty())return custom;
+    auto owner=ownerLabels.map.find(package);
+    if(owner!=ownerLabels.map.end()&&!owner->second.empty()&&owner->second.size()<4096)return user==999?owner->second:owner->second+std::to_string(1001-user);
+    return std::string();
 }
 
 static bool valid_string(const uint64_t* s,size_t bound){
     return s[0]!=UINT64_MAX&&s[0]<=bound&&s[2]&&s[2]<=s[0]&&s[1]>=4096;
 }
-static void replace_owned(uint8_t* slot,const uint64_t* base,const std::string& suffix){
+static void replace_owned(uint8_t* slot,const std::string& text){
+    if(text.empty()||text.size()>4128)return;
     uint64_t old[3];std::memcpy(old,slot,24);
     if(old[0]!=UINT64_MAX&&(old[0]>65536||old[2]>old[0]||(old[0]&&old[1]<4096)))return;
-    size_t n=base[2]+suffix.size();auto data=static_cast<char*>(std::malloc(n));if(!data)return;
-    std::memcpy(data,reinterpret_cast<void*>(base[1]),base[2]);
-    std::memcpy(data+base[2],suffix.data(),suffix.size());
+    size_t n=text.size();auto data=static_cast<char*>(std::malloc(n));if(!data)return;
+    std::memcpy(data,text.data(),n);
     if(old[0]!=UINT64_MAX&&old[0])std::free(reinterpret_cast<void*>(old[1]));
     const uint64_t out[]={n,reinterpret_cast<uint64_t>(data),n};std::memcpy(slot,out,24);
 }
@@ -64,11 +115,9 @@ static void numbered_item(void* item,void* serializer){
     if(tag==1&&user>=900&&user<=999&&Security_is_xspace_user_id(user)){
         uint64_t pkg[3];std::memcpy(pkg,bytes+0x60,24);
         if(valid_string(pkg,4096)){
-            auto name=owner_label(std::string(reinterpret_cast<const char*>(pkg[1]),pkg[2]));
-            if(!name.empty()){
-                const uint64_t owner[]={name.size(),reinterpret_cast<uint64_t>(name.data()),name.size()};
-                std::string suffix=std::to_string(1001-user);
-                replace_owned(bytes+0x30,owner,suffix);replace_owned(bytes+0x48,owner,suffix);
+            auto title=resolve_item_title(user,std::string(reinterpret_cast<const char*>(pkg[1]),pkg[2]));
+            if(!title.empty()){
+                replace_owned(bytes+0x30,title);replace_owned(bytes+0x48,title);
             }
         }
     }
@@ -83,20 +132,36 @@ static void numbered_activity(uint64_t* out,const char* package,size_t length,in
     void* handle=getUser(info);if(!handle)return;
     int32_t user=getId(handle);
     if(user<900||user>999||!Security_is_xspace_user_id(user))return;
-    // Original get_text returns an owned Option<String> [capacity,pointer,length]
-    // in the current locale. The bridge consumes and frees it after serialization.
-    // This path appends to the current resource label without consulting the map.
-    if(out[0]==UINT64_MAX||out[0]>65536||!out[2]||out[2]>out[0]||out[1]<4096)return;
-    std::string suffix=std::to_string(1001-user);
-    size_t size=out[2]+suffix.size();auto title=static_cast<char*>(std::malloc(size));if(!title)return;
-    std::memcpy(title,reinterpret_cast<void*>(out[1]),out[2]);
-    std::memcpy(title+out[2],suffix.data(),suffix.size());
-    if(out[0])std::free(reinterpret_cast<void*>(out[1]));
+    // Original get_text returns an owned Option<String> [capacity,pointer,length].
+    // DisplayHooks zeroes labelRes when overriding labels, causing get_text to return
+    // Option::None (out[0]==UINT64_MAX), so resolve custom/owner labels before checking out.
+    if(out[0]!=UINT64_MAX&&(out[0]>65536||out[2]>out[0]||(out[0]&&out[1]<4096)))return;
+    std::string pkg=(package&&length>0&&length<4096)?std::string(package,length):std::string();
+    std::string replacement=pkg.empty()?std::string():custom_label(user,pkg);
+    if(replacement.empty()){
+        if(out[0]==UINT64_MAX){
+            if(!pkg.empty())replacement=resolve_item_title(user,pkg);
+            if(replacement.empty())return;
+        }else if(user==999){
+            return;
+        }else{
+            if(!out[2]||out[1]<4096)return;
+            std::string suffix=std::to_string(1001-user);
+            if(out[2]>65536-suffix.size())return;
+            replacement.reserve(out[2]+suffix.size());
+            replacement.append(reinterpret_cast<const char*>(out[1]),out[2]);
+            replacement.append(suffix);
+        }
+    }
+    size_t size=replacement.size();auto title=static_cast<char*>(std::malloc(size));if(!title)return;
+    std::memcpy(title,replacement.data(),size);
+    if(out[0]!=UINT64_MAX&&out[0]!=0&&out[0]<=65536&&out[2]<=out[0]&&out[1]>=4096)
+        std::free(reinterpret_cast<void*>(out[1]));
     out[0]=size;out[1]=reinterpret_cast<uint64_t>(title);out[2]=size;
     static unsigned logs=0;
     if(__atomic_fetch_add(&logs,1,__ATOMIC_RELAXED)<24)
         __android_log_print(ANDROID_LOG_INFO,"MiAppRuntimeTitles","Activity label user=%d package=%.*s title=%.*s",user,
-                            static_cast<int>(length),package,static_cast<int>(size),title);
+                            (package&&length<4096)?static_cast<int>(length):0,package?package:"",static_cast<int>(size),title);
 }
 
 static bool branch(uintptr_t from,uintptr_t to,uint32_t* out){
@@ -156,5 +221,5 @@ bool miapp_install_runtime_titles(uintptr_t base){
     __builtin___clear_cache(reinterpret_cast<char*>(call),reinterpret_cast<char*>(call)+4);
     mprotect(reinterpret_cast<void*>(page),size,PROT_READ|PROT_EXEC);
     mprotect(reinterpret_cast<void*>(itemPage),size,PROT_READ|PROT_EXEC);
-    __android_log_print(ANDROID_LOG_INFO,"MiAppRuntimeTitles","Native activity labels active: 999=2..900=101");return true;
+    __android_log_print(ANDROID_LOG_INFO,"MiAppRuntimeTitles","Native activity labels active: 999=base, 998=3..900=101");return true;
 }

@@ -1,3 +1,5 @@
+// Modifications Copyright (c) 2026 RikkaX | https://github.com/Rikka06/MiAppXSpace-99
+// PolyForm Noncommercial License 1.0.0 (noncommercial only; upstream isxlan0/MiAppRepeatedlyPass is MIT)
 package io.github.isxlan0.miappxspace;
 
 import android.os.Binder;
@@ -61,6 +63,14 @@ public final class ProfileHook extends io.github.libxposed.api.XposedModule {
             try{cached=CloneRegistry.read();checked=now;}catch(IOException e){Log.e(TAG,"Registry unavailable",e);return false;}
         }
         return CloneRegistry.extra(id,cached)||(requested.get()!=null&&requested.get()==id);
+    }
+    static boolean hasExtra(){
+        long now=android.os.SystemClock.elapsedRealtime();
+        if(now-checked>500){
+            try{cached=CloneRegistry.read();checked=now;}catch(IOException e){Log.e(TAG,"Registry unavailable",e);return false;}
+        }
+        for(int id=CloneRegistry.MAX;id>=CloneRegistry.MIN;id--)if(CloneRegistry.extra(id,cached))return true;
+        return false;
     }
     private void handleLoadPackage(PackageContext p)throws Throwable{
         if("android".equals(p.packageName)||"com.miui.home".equals(p.packageName)||"com.miui.securitycore".equals(p.packageName)||"com.miui.securitycenter".equals(p.packageName)||"com.android.systemui".equals(p.packageName)||"com.android.settings".equals(p.packageName))logEnvironment(p);
@@ -189,6 +199,11 @@ public final class ProfileHook extends io.github.libxposed.api.XposedModule {
         Hooks.hookAllMethods(manager,"getUserTypeCount",new HookCallback(){
             @Override protected void afterHookedMethod(Param m){
                 int count=(Integer)m.getResult();for(int id:(int[])m.args[0])if(extra(id))count--;m.setResult(count);
+            }
+        });
+        Hooks.hookAllMethods(manager,"isXSpaceActive",new HookCallback(){
+            @Override protected void afterHookedMethod(Param m){
+                if(!m.hasThrowable()&&!Boolean.TRUE.equals(m.getResult())&&hasExtra())m.setResult(true);
             }
         });
         Hooks.log(TAG+": native CLONE hooks ready pid="+Process.myPid());

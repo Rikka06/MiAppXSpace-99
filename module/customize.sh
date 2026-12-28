@@ -1,4 +1,6 @@
 #!/system/bin/sh
+# Modifications Copyright (c) 2026 RikkaX | https://github.com/Rikka06/MiAppXSpace-99
+# PolyForm Noncommercial License 1.0.0 (noncommercial only; upstream isxlan0/MiAppRepeatedlyPass is MIT)
 . "$MODPATH/install-diagnostics.sh"
 miapp_environment
 [ "$BOOTMODE" = true ] || miapp_abort "请在 KernelSU 或 Magisk 管理器中安装。"
@@ -28,8 +30,9 @@ fi
 # The private namespace has exited, so no mount can remain on these empty dirs.
 rmdir "$MODPATH/.native-prepare/system_ext" "$MODPATH/.native-prepare" || miapp_abort "无法清理临时目录。"
 miapp_print "- 系统原始库已提取；后续开机自动检查 OTA 变化。"
-miapp_print "- 模块额外增加系统分身数量,使系统最多支持100个分身(系统自带一个+模块提供99个位置)。"
-miapp_print "- 模块开源地址: https://github.com/isxlan0/MiAppRepeatedlyPass"
+miapp_print "- 模块额外增加系统分身数量，最多支持 100 个分身（系统自带 1 个 + 模块提供 99 个）。"
+miapp_print "- 二改作者：RikkaX | 仓库：https://github.com/Rikka06/MiAppXSpace-99"
+miapp_print "- 上游项目：https://github.com/isxlan0/MiAppRepeatedlyPass"
 if [ -f "$DATA_DIR/registry.properties" ]; then
   grep -q '^alias\.' "$DATA_DIR/registry.properties" && miapp_abort "请先使用旧版 remove-all 清理包别名实例。"
 fi

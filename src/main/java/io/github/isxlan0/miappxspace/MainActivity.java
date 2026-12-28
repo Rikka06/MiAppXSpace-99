@@ -1,3 +1,5 @@
+// Modifications Copyright (c) 2026 RikkaX | https://github.com/Rikka06/MiAppXSpace-99
+// PolyForm Noncommercial License 1.0.0 (noncommercial only; upstream isxlan0/MiAppRepeatedlyPass is MIT)
 package io.github.isxlan0.miappxspace;
 
 import android.app.Activity;
@@ -103,7 +105,7 @@ public final class MainActivity extends Activity {
         setContentView(root); root.requestApplyInsets();
         getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         text(content, "MiApp XSpace", 30, ink, true);
-        text(content, "多分身模块  ·  " + BuildConfig.VERSION_NAME, 14, muted, false);
+        text(content, "多分身模块  ·  " + BuildConfig.VERSION_NAME + "  ·  by " + AppInfo.AUTHOR, 14, muted, false);
         LinearLayout status=card("运行状态");
         activation=text(status,"",18,ink,true);
         frameworkInfo=text(status,"",14,muted,false);
@@ -115,8 +117,8 @@ public final class MainActivity extends Activity {
     private void renderAbout() {
         LinearLayout project = card("关于模块");
         text(project, AppInfo.DESCRIPTION, 16, ink, false);
-        text(project, "版本 " + BuildConfig.VERSION_NAME + "（" + BuildConfig.VERSION_CODE + "）\n作者 Xiao Lan / isxlan0\n模块 ID miapp_xspace\n包名 " + getPackageName(), 14, muted, false);
-        text(project, "模块开源地址：\n" + AppInfo.SOURCE, 14, accent, false).setTextIsSelectable(true);
+        text(project, "版本 " + BuildConfig.VERSION_NAME + "（" + BuildConfig.VERSION_CODE + "）\n二改作者 " + AppInfo.AUTHOR + "\n上游作者 " + AppInfo.UPSTREAM_AUTHOR + "\n模块 ID miapp_xspace\n包名 " + getPackageName(), 14, muted, false);
+        text(project, "GitHub 仓库：\n" + AppInfo.SOURCE, 14, accent, false).setTextIsSelectable(true);
         link(project, "在 GitHub 查看源码", AppInfo.SOURCE);
         link(project, "反馈问题", AppInfo.SOURCE + "/issues");
         LinearLayout credits = card("致谢");
@@ -127,8 +129,8 @@ public final class MainActivity extends Activity {
         text(credits, "原始转发库来自适配设备的 HyperOS ROM；小米 / HyperOS 系统组件并非本项目原创，其权利归相应权利人。", 14, muted, false);
         LinearLayout uninstall = card("卸载说明"); text(uninstall, AppInfo.UNINSTALL, 14, ink, false);
         LinearLayout disclaimer = card("免责声明"); text(disclaimer, AppInfo.DISCLAIMER, 14, muted, false);
-        text(disclaimer, "本项目原创代码使用 MIT License；依赖项目与系统组件遵循各自许可证。", 14, muted, false);
+        text(disclaimer, "本二改版本新增与修改代码采用 PolyForm Noncommercial License 1.0.0（仅限非商用）；上游原项目代码保留 MIT License；依赖项目与系统组件遵循各自许可证。", 14, muted, false);
         link(disclaimer, "查看项目许可证", AppInfo.SOURCE + "/blob/main/LICENSE");
-        text(content, "MiApp XSpace · 开源项目", 12, muted, false).setGravity(Gravity.CENTER);
+        text(content, "MiApp XSpace · " + AppInfo.AUTHOR + " · " + AppInfo.SOURCE, 12, muted, false).setGravity(Gravity.CENTER);
     }
 }
